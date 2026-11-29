@@ -13,7 +13,7 @@ module.exports = {
   onStart: async function () {},
 
   onChat: async function ({ event, message }) {
-    const adminIDs = ["61583147223219", "61596708751496", ""].map(String);
+    const adminIDs = ["61583147223219", "61596708751496", "61596936542002"].map(String);
 
     // Skip if sender is admin
     if (adminIDs.includes(String(event.senderID))) return;

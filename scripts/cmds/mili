@@ -1,0 +1,1523 @@
+const axios = require("axios");
+
+const yts = require("yt-search");
+
+const fs = require("fs-extra");
+
+const path = require("path");
+
+const { pipeline } = require("stream/promises");
+
+const { Transform } = require("stream");
+
+
+/* ===================== NAMES ===================== */
+
+// এই নামগুলোতে AI চ্যাট + গান + ভিডিও কাজ করবে
+const AI_NAMES = new Set(
+
+  [
+
+    "মৌ",
+
+    "mou",
+
+    "maisha",
+
+    "মাইশা",
+
+    "মেহেদি",
+
+    "মেহেদী",
+
+    "mehedi",
+
+    ".mehedi"
+
+  ].map(n => n.normalize("NFC").toLowerCase())
+
+);
+
+
+// এই নামগুলোতে ফানি রিপ্লাই যাবে
+const FUNNY_NAMES = new Set(
+
+  [
+
+    "রাকিব",
+
+    "rakib",
+
+    "মরিয়াম",
+
+    "মারিয়াম",
+
+    "moriam",
+
+    "mariam"
+
+  ].map(n => n.normalize("NFC").toLowerCase())
+
+);
+
+
+const FUNNY_REPLIES = [
+
+  "𝐀𝐬𝐬𝐚𝐥𝐚𝐦𝐮 𝐰𝐚𝐥𝐚𝐢𝐤𝐮𝐦 ♥",
+
+  "── চুনা ও চুনা আমার বস মেহেদি র এর হবু বউ মাইশা কে দেকছো তাকে খুজে পাচ্ছি না...!!🥹❤️‍🩹🌷",
+
+  "── 𝐁𝐨𝐥𝐨 𝐣𝐚𝐧 𝐤𝐢 𝐤𝐨𝐫𝐭𝐞 𝐩𝐚𝐫𝐢 𝐭𝐨𝐦𝐫 𝐣𝐨𝐧𝐧𝐨 🐸",
+
+  "── Bolo Babu তুমি কি আমার বস মেহেদি কে ভালোবাসো...!!🙈💋",
+
+  "── oii-🥺🥹-এক🥄 চামুচ ভালোবাসা দিবা-🤏🏻🙂",
+
+  "ছোটবেলা ভাবতাম বিয়ে করলে অটোমেটিক বাচ্চা হয়-🥱-ওমা এখন দেখি কাহিনী অন্যরকম...?😦🙂🌻",
+
+  "── 𝐋𝐞𝐦𝐨𝐧 𝐭𝐮𝐬 🍋",
+
+  "── বস মেহেদি 𝕭𝖔𝖙 হাজির-))😎🌷🫶",
+
+  "𝐚𝐦𝐤𝐞 𝐬𝐞𝐫𝐞 𝐝𝐞𝐰 𝐚𝐦𝐢 𝐚𝐦𝐦𝐮𝐫 𝐤𝐚𝐬𝐞 𝐣𝐚𝐛𝐨!!🥺...😗",
+
+  "── অন্যকে নই, নিজেকে ভালোবাসতে শিখো প্রিয় 😌",
+
+  "একা বাঁচতে শিখো দেখবে পৃথিবী অনেক সুন্দর...!✨",
+
+  "──‎ 𝐇𝐮𝐌...!! 👉👈",
+
+  "আম গাছে আম নাই ঢিল কেন মারো, তোমার সাথে প্রেম নাই বেবি কেন ডাকো 😒🐸",
+
+  "── কি হলো, মিস টিস করচ্ছো নাকি 🤣",
+
+  "𝐓𝐫𝐮𝐬𝐭 𝐦𝐞 𝐢𝐚𝐦 𝐭𝐨𝐫𝐮 𝐟𝐫𝐨𝐦 ᴍ𝐄ʜ𝐄ᴅ𝐈🧃",
+
+  "── তাহলে আমার কথা মনে হলো তোর ))🥺🙆‍♀️",
+
+  "𝐓𝐨𝐫 𝐣𝐧𝐧𝐨 𝐛𝐬𝐢 𝐚𝐜𝐡𝐢, 𝐣𝐥𝐝𝐢 𝐛𝐨𝐥 𝐤𝐢 𝐝𝐫𝐤𝐚𝐫 ✨",
+
+  "── একাকিত্ব মানুষকে ধীরে ধীরে শেষ করে ফেলে🥀",
+
+  "চা খাবেন ,ঢেলে দেবো...?😙🤏",
+
+  "── আজ একটা ফোন নাই বলে রিপ্লাই দিতে পারলাম না___🙄"
+
+];
+
+
+// ফানি রিপ্লাইয়ের উত্তরে কেউ রিপ্লাই দিলে বট কী করবে:
+// "funny" = আবার র‍্যান্ডম ফানি রিপ্লাই, "ai" = Mili AI উত্তর দেবে
+const FUNNY_REPLY_MODE = "ai";
+
+
+// শুধু নাম লিখলে (যেমন "mou") ফানি রিপ্লাই যাবে, নামের সাথে কথা থাকলে AI উত্তর দেবে।
+// false করলে নাম লিখলে সবসময় AI উত্তর দেবে (Mili এর মতো)
+const FUNNY_ON_NAME_ONLY = true;
+
+
+// শেখানোর অনুমতি: false = সবাই শেখাতে পারবে, true = শুধু বটের অ্যাডমিন
+const TEACH_ADMIN_ONLY = false;
+
+const TEACH_FILE = path.join(__dirname, "mili_teach.json");
+
+
+function loadTeach() {
+
+  try {
+
+    if (fs.existsSync(TEACH_FILE)) {
+
+      return fs.readJsonSync(TEACH_FILE);
+
+    }
+
+  } catch {}
+
+  return {};
+
+}
+
+
+function saveTeach(data) {
+
+  try {
+
+    fs.writeJsonSync(TEACH_FILE, data, { spaces: 2 });
+
+    return true;
+
+  } catch {
+
+    return false;
+
+  }
+
+}
+
+
+function normalizeKey(text) {
+
+  return String(text || "")
+
+    .normalize("NFC")
+
+    .toLowerCase()
+
+    .replace(/[.,!?;:।'"()…]+/g, "")
+
+    .replace(/\s+/g, " ")
+
+    .trim();
+
+}
+
+
+function canTeach(senderID) {
+
+  if (!TEACH_ADMIN_ONLY) return true;
+
+  try {
+
+    const admins = (global.GoatBot.config.adminBot || []).map(String);
+
+    return admins.includes(String(senderID));
+
+  } catch {
+
+    return false;
+
+  }
+
+}
+
+
+// মেসেজকে শব্দে ভাগ করে (হোল-ওয়ার্ড ম্যাচের জন্য)
+function tokenize(text) {
+
+  return String(text || "")
+
+    .normalize("NFC")
+
+    .toLowerCase()
+
+    .split(/[\s,!?;:।"'()\[\]{}…]+/)
+
+    .map(w => w.replace(/\.+$/, ""))
+
+    .filter(Boolean);
+
+}
+
+
+/* ===================== COMMAND ===================== */
+
+module.exports = {
+
+  config: {
+
+    name: "mili",
+
+    version: "1.1.0",
+
+    author: "ChatGPT",
+
+    aliases: ["mili", "mou", "maisha", "mehedi", "মৌ", "মাইশা", "মেহেদি"],
+
+    role: 0,
+
+    countDown: 3,
+
+    category: "ai",
+
+    description: "Mili AI Chat + Song/Video Downloader + Funny Replies",
+
+    guide: {
+
+      en: "{pn} <message>\n{pn} song <name>\n{pn} video <name>"
+
+    }
+
+  },
+
+
+  chatMemory: {},
+
+
+  AI_API: "https://uzairrajputapis.qzz.io/api/ai/gemini",
+
+  SONG_API: "https://yt-song-api.vercel.app/api/song",
+
+  VIDEO_API: "https://video-dl-api-tan.vercel.app",
+
+
+  MAX_FILE_SIZE: 25 * 1024 * 1024,
+
+
+  async deleteFile(file) {
+
+    try {
+
+      if (file && fs.existsSync(file)) {
+
+        await fs.unlink(file);
+
+      }
+
+    } catch {}
+
+  },
+
+
+  async searchYoutube(query) {
+
+    try {
+
+      const result = await yts(query);
+
+
+      if (!result.videos || !result.videos.length) {
+
+        return null;
+
+      }
+
+
+      const video = result.videos[0];
+
+
+      return {
+
+        title: video.title,
+
+        url: video.url,
+
+        videoId: video.videoId
+
+      };
+
+    } catch {
+
+      return null;
+
+    }
+
+  },
+
+
+  sizeGuard(maxSize) {
+
+    let size = 0;
+
+
+    return new Transform({
+
+      transform(chunk, enc, callback) {
+
+        size += chunk.length;
+
+
+        if (size > maxSize) {
+
+          const error = new Error("FILE_TOO_LARGE");
+
+          error.code = "FILE_TOO_LARGE";
+
+          return callback(error);
+
+        }
+
+
+        callback(null, chunk);
+
+      }
+
+    });
+
+  },
+
+
+  async downloadSong(api, event, query) {
+
+    const { threadID, messageID, senderID } = event;
+
+
+    const cache = path.join(__dirname, "cache");
+
+    await fs.ensureDir(cache);
+
+
+    let file = null;
+
+
+    try {
+
+      api.setMessageReaction(
+
+        "⏳",
+
+        messageID,
+
+        () => {},
+
+        true
+
+      );
+
+
+      const response = await axios.get(
+
+        this.SONG_API,
+
+        {
+
+          params: {
+
+            q: query
+
+          },
+
+          timeout: 60000
+
+        }
+
+      );
+
+
+      const data = response.data;
+
+
+      const audio =
+
+        data?.download ||
+
+        data?.audio ||
+
+        data?.audio_url ||
+
+        data?.url;
+
+
+      if (!audio) {
+
+        throw new Error("NO_AUDIO_URL");
+
+      }
+
+
+      const ext =
+
+        String(data?.format || "mp3")
+
+          .replace(/[^a-z0-9]/gi, "") ||
+
+        "mp3";
+
+
+      file = path.join(
+
+        cache,
+
+        `mili_${senderID}_${Date.now()}.${ext}`
+
+      );
+
+
+      const stream = await axios.get(
+
+        audio,
+
+        {
+
+          responseType: "stream",
+
+          timeout: 120000
+
+        }
+
+      );
+
+
+      await pipeline(
+
+        stream.data,
+
+        this.sizeGuard(this.MAX_FILE_SIZE),
+
+        fs.createWriteStream(file)
+
+      );
+
+
+      api.setMessageReaction(
+
+        "✅",
+
+        messageID,
+
+        () => {},
+
+        true
+
+      );
+
+
+      return api.sendMessage(
+
+        {
+
+          body:
+
+            "╭━━〔 🎵 MILI MUSIC 〕━━╮\n" +
+
+            `┃ 🎶 ${data?.title || query}\n` +
+
+            "┃\n" +
+
+            "┃ ❤️ তোমার গান চলে এসেছে!\n" +
+
+            "╰━━━━━━━━━━━━━━━━━━╯",
+
+
+          attachment: fs.createReadStream(file)
+
+        },
+
+        threadID,
+
+        async () => {
+
+          await this.deleteFile(file);
+
+        },
+
+        messageID
+
+      );
+
+
+    } catch (error) {
+
+      console.log(
+
+        "[MILI SONG ERROR]",
+
+        error.message
+
+      );
+
+
+      await this.deleteFile(file);
+
+
+      api.setMessageReaction(
+
+        "❌",
+
+        messageID,
+
+        () => {},
+
+        true
+
+      );
+
+
+      return api.sendMessage(
+
+        "╭━━〔 ❌ SONG ERROR 〕━━╮\n" +
+
+        "┃ গানটি ডাউনলোড করা যায়নি।\n" +
+
+        "┃\n" +
+
+        "┃ 🔄 অন্য গানের নাম দিয়ে চেষ্টা করুন।\n" +
+
+        "╰━━━━━━━━━━━━━━━━━━╯",
+
+        threadID,
+
+        messageID
+
+      );
+
+    }
+
+  },
+
+
+  async downloadVideo(api, event, query) {
+
+    const { threadID, messageID, senderID } = event;
+
+
+    const cache = path.join(__dirname, "cache");
+
+    await fs.ensureDir(cache);
+
+
+    let file = null;
+
+
+    try {
+
+      api.setMessageReaction(
+
+        "⏳",
+
+        messageID,
+
+        () => {},
+
+        true
+
+      );
+
+
+      const video = await this.searchYoutube(query);
+
+
+      if (!video) {
+
+        throw new Error("VIDEO_NOT_FOUND");
+
+      }
+
+
+      file = path.join(
+
+        cache,
+
+        `mili_${senderID}_${Date.now()}.mp4`
+
+      );
+
+
+      const url =
+
+        `${this.VIDEO_API}/stream?url=` +
+
+        `${encodeURIComponent(video.url)}` +
+
+        `&type=video&quality=720`;
+
+
+      const response = await axios.get(
+
+        url,
+
+        {
+
+          responseType: "stream",
+
+          timeout: 120000
+
+        }
+
+      );
+
+
+      await pipeline(
+
+        response.data,
+
+        this.sizeGuard(this.MAX_FILE_SIZE),
+
+        fs.createWriteStream(file)
+
+      );
+
+
+      api.setMessageReaction(
+
+        "✅",
+
+        messageID,
+
+        () => {},
+
+        true
+
+      );
+
+
+      return api.sendMessage(
+
+        {
+
+          body:
+
+            "╭━━〔 🎬 MILI VIDEO 〕━━╮\n" +
+
+            `┃ 🎥 ${video.title}\n` +
+
+            "┃\n" +
+
+            "┃ ❤️ ভিডিওটি চলে এসেছে!\n" +
+
+            "╰━━━━━━━━━━━━━━━━━━╯",
+
+
+          attachment: fs.createReadStream(file)
+
+        },
+
+        threadID,
+
+        async () => {
+
+          await this.deleteFile(file);
+
+        },
+
+        messageID
+
+      );
+
+
+    } catch (error) {
+
+      console.log(
+
+        "[MILI VIDEO ERROR]",
+
+        error.message
+
+      );
+
+
+      await this.deleteFile(file);
+
+
+      api.setMessageReaction(
+
+        "❌",
+
+        messageID,
+
+        () => {},
+
+        true
+
+      );
+
+
+      return api.sendMessage(
+
+        "╭━━〔 ❌ VIDEO ERROR 〕━━╮\n" +
+
+        "┃ ভিডিওটি ডাউনলোড করা যায়নি।\n" +
+
+        "┃\n" +
+
+        "┃ 🔄 অন্য ভিডিওর নাম দিয়ে চেষ্টা করুন।\n" +
+
+        "╰━━━━━━━━━━━━━━━━━━╯",
+
+        threadID,
+
+        messageID
+
+      );
+
+    }
+
+  },
+
+
+  async aiChat(api, event, text) {
+
+    const { threadID, messageID } = event;
+
+
+    if (!this.chatMemory[threadID]) {
+
+      this.chatMemory[threadID] = [];
+
+    }
+
+
+    this.chatMemory[threadID].push(
+
+      `User: ${text}`
+
+    );
+
+
+    if (this.chatMemory[threadID].length > 8) {
+
+      this.chatMemory[threadID].shift();
+
+    }
+
+
+    const prompt =
+
+      `তুমি একজন বন্ধুসুলভ বাংলা চ্যাট সহকারী।\n` +
+
+      `সহজ ও স্বাভাবিক বাংলায় উত্তর দাও।\n` +
+
+      `উত্তর ছোট এবং সুন্দর রাখো।\n` +
+
+      `প্রয়োজনে ১-২টি emoji ব্যবহার করো।\n\n` +
+
+      `Previous chat:\n` +
+
+      `${this.chatMemory[threadID].join("\n")}\n\n` +
+
+      `Bot:`;
+
+
+    try {
+
+      const response = await axios.post(
+
+        this.AI_API,
+
+        {
+
+          prompt: prompt
+
+        },
+
+        {
+
+          timeout: 30000
+
+        }
+
+      );
+
+
+      const data = response.data;
+
+
+      let reply =
+
+        data?.result?.answer ||
+
+        data?.answer ||
+
+        data?.reply ||
+
+        data?.response ||
+
+        data?.text;
+
+
+      if (!reply) {
+
+        reply = "হুম বলো তো 😊";
+
+      }
+
+
+      reply = String(reply).trim();
+
+
+      this.chatMemory[threadID].push(
+
+        `Bot: ${reply}`
+
+      );
+
+
+      return api.sendMessage(
+
+        reply,
+
+        threadID,
+
+        (err, info) => {
+
+          if (
+
+            !err &&
+
+            info &&
+
+            global.GoatBot &&
+
+            global.GoatBot.onReply
+
+          ) {
+
+            global.GoatBot.onReply.set(
+
+              info.messageID,
+
+              {
+
+                commandName: this.config.name,
+
+                author: event.senderID,
+
+                messageID: info.messageID
+
+              }
+
+            );
+
+          }
+
+        },
+
+        messageID
+
+      );
+
+
+    } catch (error) {
+
+      console.log(
+
+        "[MILI AI ERROR]",
+
+        error.message
+
+      );
+
+
+      return api.sendMessage(
+
+        "নেটওয়ার্কে একটু সমস্যা হচ্ছে 🥺\nকিছুক্ষণ পরে আবার বলো।",
+
+        threadID,
+
+        messageID
+
+      );
+
+    }
+
+  },
+
+
+  async handleMessage(api, event, text, message) {
+
+    const input = String(text || "").trim();
+
+
+    if (!input) {
+
+      return message.reply(
+
+        "হুম বলো তো 😊"
+
+      );
+
+    }
+
+
+    // শুরুর নাম (মৌ/maisha/মেহেদি ইত্যাদি) বাদ দিয়ে আসল কথা বের করা
+    const parts = input.trim().split(/\s+/);
+
+    const firstWord = parts[0]
+
+      .normalize("NFC")
+
+      .toLowerCase()
+
+      .replace(/[,:!?.।]+$/, "");
+
+    const cleaned =
+
+      AI_NAMES.has(firstWord) || FUNNY_NAMES.has(firstWord)
+
+        ? parts.slice(1).join(" ").trim()
+
+        : input.trim();
+
+
+    // ── শেখানো: mili teach প্রশ্ন => উত্তর
+    const teachMatch = cleaned.match(
+
+      /^(teach|শেখাও)\s+([\s\S]+?)\s*=>\s*([\s\S]+)$/i
+
+    );
+
+
+    if (teachMatch) {
+
+      if (!canTeach(event.senderID)) {
+
+        return message.reply(
+
+          "🚫 শেখানোর অনুমতি শুধু অ্যাডমিনদের আছে।"
+
+        );
+
+      }
+
+
+      const key = normalizeKey(teachMatch[2]);
+
+      const answer = teachMatch[3].trim();
+
+
+      if (!key || !answer) {
+
+        return message.reply(
+
+          "📝 এভাবে লেখো:\nmaisha teach প্রশ্ন => উত্তর"
+
+        );
+
+      }
+
+
+      const data = loadTeach();
+
+      if (!Array.isArray(data[key])) data[key] = [];
+
+      if (!data[key].includes(answer)) data[key].push(answer);
+
+
+      if (!saveTeach(data)) {
+
+        return message.reply(
+
+          "❌ সেভ করতে পারলাম না, আবার চেষ্টা করো।"
+
+        );
+
+      }
+
+
+      return message.reply(
+
+        `✅ শিখে নিলাম!\n\n❓ ${teachMatch[2].trim()}\n💬 ${answer}`
+
+      );
+
+    }
+
+
+    // ── ভুলে যাওয়া: mili unteach প্রশ্ন
+    const unteachMatch = cleaned.match(
+
+      /^(unteach|ভুলে যাও|মুছো)\s+([\s\S]+)$/i
+
+    );
+
+
+    if (unteachMatch) {
+
+      if (!canTeach(event.senderID)) {
+
+        return message.reply(
+
+          "🚫 এটা শুধু অ্যাডমিনরা করতে পারবে।"
+
+        );
+
+      }
+
+
+      const key = normalizeKey(unteachMatch[2]);
+
+      const data = loadTeach();
+
+
+      if (!data[key]) {
+
+        return message.reply(
+
+          "🤔 এই প্রশ্ন আমি শিখিনি।"
+
+        );
+
+      }
+
+
+      delete data[key];
+
+      saveTeach(data);
+
+
+      return message.reply(
+
+        "🗑️ ভুলে গেলাম!"
+
+      );
+
+    }
+
+
+    // ── শেখানো উত্তর থাকলে সেটাই দেবে
+    const taughtKey = normalizeKey(cleaned);
+
+    if (taughtKey) {
+
+      const taught = loadTeach()[taughtKey];
+
+      if (Array.isArray(taught) && taught.length) {
+
+        const answer = taught[Math.floor(Math.random() * taught.length)];
+
+        return this.sendTaught(event, message, answer);
+
+      }
+
+    }
+
+
+    const lower = input.toLowerCase();
+
+
+    const videoMode =
+
+      /\b(video|vdo|mp4)\b/i.test(lower) ||
+
+      /ভিডিও/.test(input);
+
+
+    const songMode =
+
+      /\b(song|music|audio|mp3|play)\b/i.test(lower) ||
+
+      /গান/.test(input);
+
+
+    // কমান্ড শব্দ + নাম বাদ দিয়ে শুধু গান/ভিডিওর নাম রাখা হয়
+    let query = input
+
+      .replace(
+
+        /\b(video|vdo|mp4|song|music|audio|mp3|play)\b/gi,
+
+        ""
+
+      )
+
+      .replace(/ভিডিও|গান/gi, "")
+
+      .split(/\s+/)
+
+      .filter(w => {
+
+        const clean = w
+
+          .normalize("NFC")
+
+          .toLowerCase()
+
+          .replace(/[,!?.।]+$/, "");
+
+        return clean && !AI_NAMES.has(clean) && !FUNNY_NAMES.has(clean);
+
+      })
+
+      .join(" ")
+
+      .trim();
+
+
+    if (videoMode) {
+
+      if (!query) {
+
+        return message.reply(
+
+          "🎬 ভিডিওর নামটা বলো।"
+
+        );
+
+      }
+
+
+      return this.downloadVideo(
+
+        api,
+
+        event,
+
+        query
+
+      );
+
+    }
+
+
+    if (songMode) {
+
+      if (!query) {
+
+        return message.reply(
+
+          "🎵 গানের নামটা বলো।"
+
+        );
+
+      }
+
+
+      return this.downloadSong(
+
+        api,
+
+        event,
+
+        query
+
+      );
+
+    }
+
+
+    return this.aiChat(
+
+      api,
+
+      event,
+
+      input
+
+    );
+
+  },
+
+
+  async sendTaught(event, message, text) {
+
+    try {
+
+      const info = await message.reply(text);
+
+
+      if (
+
+        info &&
+
+        info.messageID &&
+
+        global.GoatBot &&
+
+        global.GoatBot.onReply
+
+      ) {
+
+        global.GoatBot.onReply.set(
+
+          info.messageID,
+
+          {
+
+            commandName: this.config.name,
+
+            author: event.senderID,
+
+            messageID: info.messageID
+
+          }
+
+        );
+
+      }
+
+    } catch (error) {
+
+      console.log(
+
+        "[MILI TAUGHT ERROR]",
+
+        error.message
+
+      );
+
+    }
+
+  },
+
+
+  async sendFunny(event, message) {
+
+    const reply =
+
+      FUNNY_REPLIES[
+
+        Math.floor(Math.random() * FUNNY_REPLIES.length)
+
+      ];
+
+
+    try {
+
+      const info = await message.reply(reply);
+
+
+      // এই মেসেজে রিপ্লাই দিলে যেন বট আবার উত্তর দেয়
+      if (
+
+        info &&
+
+        info.messageID &&
+
+        global.GoatBot &&
+
+        global.GoatBot.onReply
+
+      ) {
+
+        global.GoatBot.onReply.set(
+
+          info.messageID,
+
+          {
+
+            commandName: this.config.name,
+
+            author: event.senderID,
+
+            messageID: info.messageID,
+
+            type: "funny"
+
+          }
+
+        );
+
+      }
+
+    } catch (error) {
+
+      console.log(
+
+        "[MILI FUNNY ERROR]",
+
+        error.message
+
+      );
+
+    }
+
+  },
+
+
+  async onStart({
+
+    api,
+
+    event,
+
+    args,
+
+    message
+
+  }) {
+
+    return this.handleMessage(
+
+      api,
+
+      event,
+
+      args.join(" "),
+
+      message
+
+    );
+
+  },
+
+
+  async onChat({
+
+    api,
+
+    event,
+
+    message
+
+  }) {
+
+    // বট নিজের মেসেজে সাড়া দেবে না (লুপ আটকানোর জন্য)
+    try {
+
+      if (String(event.senderID) === String(api.getCurrentUserID())) return;
+
+    } catch {}
+
+
+    const body =
+
+      String(event.body || "").trim();
+
+
+    if (!body) return;
+
+
+    // বটের মেসেজে রিপ্লাই হলে onReply সামলাবে, এখানে ডাবল রিপ্লাই আটকানো হলো
+    try {
+
+      if (
+
+        event.messageReply &&
+
+        global.GoatBot &&
+
+        global.GoatBot.onReply &&
+
+        global.GoatBot.onReply.has(event.messageReply.messageID)
+
+      ) {
+
+        const data = global.GoatBot.onReply.get(event.messageReply.messageID);
+
+        if (
+
+          data &&
+
+          data.commandName === this.config.name &&
+
+          String(data.author) === String(event.senderID)
+
+        ) {
+
+          return;
+
+        }
+
+      }
+
+    } catch {}
+
+
+    const words = tokenize(body);
+
+
+    // ১) মৌ / maisha / মেহেদি → AI চ্যাট, গান, ভিডিও
+    const aiTriggered = words.some(w => AI_NAMES.has(w));
+
+
+    if (aiTriggered) {
+
+      return this.handleMessage(
+
+        api,
+
+        event,
+
+        body,
+
+        message
+
+      );
+
+    }
+
+
+    // ২) রাকিব, মরিয়াম/মারিয়াম... 
+    //    নামের সাথে কথা থাকলে → AI উত্তর, শুধু নাম হলে → ফানি রিপ্লাই
+    const funnyTriggered = words.some(w => FUNNY_NAMES.has(w));
+
+
+    if (funnyTriggered) {
+
+      const otherWords = words.filter(w => !FUNNY_NAMES.has(w));
+
+
+      if (FUNNY_ON_NAME_ONLY && otherWords.length === 0) {
+
+        return this.sendFunny(event, message);
+
+      }
+
+
+      return this.handleMessage(
+
+        api,
+
+        event,
+
+        body,
+
+        message
+
+      );
+
+    }
+
+  },
+
+
+  async onReply({
+
+    api,
+
+    event,
+
+    message,
+
+    Reply
+
+  }) {
+
+    if (
+
+      !Reply ||
+
+      event.senderID !== Reply.author
+
+    ) {
+
+      return;
+
+    }
+
+
+    const text =
+
+      String(event.body || "").trim();
+
+
+    if (!text) return;
+
+
+    // ফানি রিপ্লাইয়ের উত্তরে রিপ্লাই দিলে
+    if (Reply.type === "funny") {
+
+      if (FUNNY_REPLY_MODE === "ai") {
+
+        return this.handleMessage(
+
+          api,
+
+          event,
+
+          text,
+
+          message
+
+        );
+
+      }
+
+
+      return this.sendFunny(
+
+        event,
+
+        message
+
+      );
+
+    }
+
+
+    return this.handleMessage(
+
+      api,
+
+      event,
+
+      text,
+
+      message
+
+    );
+
+  }
+
+};
+  
